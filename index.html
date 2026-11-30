@@ -177,7 +177,7 @@ html.anim body,html.anim .bar,html.anim footer,html.anim .row,html.anim .date in
     <h2>Book a shoot</h2>
     <p class="sub">Pick a service and tap Book. WhatsApp opens with your message ready to send.</p>
     <div class="date"><label for="when">Preferred date (optional)</label><input type="date" id="when"></div>
-    <div id="services"></div>
+    <p id="whenNote" role="alert" style="margin:8px 0 0;font-size:.95rem;color:var(--muted)"></p><div id="services"></div>
   </div></section>
 
   <section id="studio-section"><div class="wrap">
@@ -261,6 +261,7 @@ const site = {
   whatsapp: "254706632682",           // country code + number, no + or 0
   location: "Kikuyu Town",
   hours: "Find us in Kikuyu Town. Open Mon–Sat, 9am to 6pm. Replies on WhatsApp within the hour.",
+  sheet: { services: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSWkHb7FC_6oGca64imhOcIFbE_8hpwKfJPU9sgYJ9zwefMRCEubUrtTDXK89rRdE92ZVXtEiPrrmde/pub?gid=1631092894&single=true&output=csv", settings: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSWkHb7FC_6oGca64imhOcIFbE_8hpwKfJPU9sgYJ9zwefMRCEubUrtTDXK89rRdE92ZVXtEiPrrmde/pub?gid=1497420370&single=true&output=csv" },   // paste the two published-CSV links from Google Sheets here (see README)
   services: [
     { title: "Outdoor Shoots", desc: "Professional outdoor portrait photography using natural light and scenic locations to create timeless, high-quality images. Perfect for personal, graduation, couples, family, fashion, and branding shoots. Expertly edited for a polished, vibrant finish.", price: "Ask for price",
       pics: [{src: IMG.o[0], pos: "50% 28%"}, {src: IMG.o[1], pos: "50% 22%"}] },
@@ -303,12 +304,24 @@ function msg(s){
   const d = $("when").value;
   return `Hi ${site.name}, I’d like to book ${s.title}.` + (/ask/i.test(s.price) ? " Could you please send me the price?" : "") + (d ? ` Preferred date: ${d}.` : "");
 }
-$("services").innerHTML = site.services.map((s,i) => {
-  const go = `<div class="go"><span class="price">${s.price}</span><a class="btn book" data-i="${i}" href="#" aria-label="Book ${s.title}">Book</a></div>`;
-  if(!s.pics || !s.pics.length) return `<div class="row"><div><h3>${s.title}</h3><p>${s.desc}</p></div>${go}</div>`;
-  const pics = s.pics.map((p,k) => `<figure><img src="${p.src}" alt="${s.title} sample ${k+1}" style="object-position:${p.pos || "50% 30%"}" loading="lazy"></figure>`).join("");
-  return `<div class="row rich"><div class="body"><h3>${s.title}</h3><p>${s.desc}</p>${go}</div><div class="pics" style="--n:${s.pics.length}">${pics}</div></div>`;
-}).join("");
+const esc = s => String(s==null?"":s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function kjImgErr(img){
+  const id = img.dataset.gid;
+  if(id && !img.dataset.tried){ img.dataset.tried = "1"; img.src = "https://lh3.googleusercontent.com/d/" + id + "=w1000"; return; }
+  const f = img.closest("figure"), box = f && f.parentNode;
+  if(f) f.remove();
+  if(box){ const n = box.children.length; if(n) box.style.setProperty("--n", n); else box.remove(); }
+}
+function renderServices(){
+  $("services").innerHTML = site.services.map((s,i) => {
+    const go = `<div class="go"><span class="price">${esc(s.price)}</span><a class="btn book" data-i="${i}" href="#" aria-label="Book ${esc(s.title)}">Book</a></div>`;
+    if(!s.pics || !s.pics.length) return `<div class="row"><div><h3>${esc(s.title)}</h3><p>${esc(s.desc)}</p></div>${go}</div>`;
+    const pics = s.pics.map((p,k) => `<figure><img src="${esc(p.src)}" alt="${esc(s.title)} sample ${k+1}" style="object-position:${esc(p.pos || "50% 30%")}" loading="lazy"${p.gid ? ` data-gid="${esc(p.gid)}"` : ""} onerror="kjImgErr(this)"></figure>`).join("");
+    return `<div class="row rich"><div class="body"><h3>${esc(s.title)}</h3><p>${esc(s.desc)}</p>${go}</div><div class="pics" style="--n:${s.pics.length}">${pics}</div></div>`;
+  }).join("");
+  refresh();
+}
+renderServices();
 
 function refresh(){
   document.querySelectorAll(".book").forEach(a => a.href = wa(msg(site.services[a.dataset.i])));
@@ -321,6 +334,99 @@ const lab=()=>b.setAttribute("aria-label",r.dataset.theme==="dark"?"Switch to li
 b.addEventListener("click",()=>{const n=r.dataset.theme==="dark"?"light":"dark";r.classList.add("anim");r.dataset.theme=n;try{localStorage.setItem("theme",n)}catch(e){}lab();setTimeout(()=>r.classList.remove("anim"),450)});})();
 
 $("socials").innerHTML = site.socials.map(s => `<a href="${s.url}" target="_blank" rel="noopener">${s.label}</a>`).join("");
+
+/* ===== GOOGLE SHEET LOADER (prices, descriptions, photos, settings) =====
+   Paste the two published-CSV links into site.sheet above. If a link is empty or the
+   sheet cannot be reached, the site just keeps the built-in text and photos. */
+function parseCSV(t){
+  t = t.replace(/^\uFEFF/, "");
+  const rows = []; let r = [], f = "", q = false;
+  for(let i = 0; i < t.length; i++){
+    const c = t[i];
+    if(q){ if(c === '"'){ if(t[i+1] === '"'){ f += '"'; i++; } else q = false; } else f += c; }
+    else if(c === '"') q = true;
+    else if(c === ","){ r.push(f); f = ""; }
+    else if(c === "\n" || c === "\r"){ if(c === "\r" && t[i+1] === "\n") i++; r.push(f); f = ""; rows.push(r); r = []; }
+    else f += c;
+  }
+  if(f !== "" || r.length){ r.push(f); rows.push(r); }
+  return rows.filter(r => r.some(x => x.trim() !== ""));
+}
+async function getCSV(url){
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+  try{
+    const res = await fetch(url, {signal: ctl.signal});
+    if(!res.ok) throw new Error("HTTP " + res.status);
+    return parseCSV(await res.text());
+  } finally { clearTimeout(t); }
+}
+function parsePhotos(v){
+  return String(v || "").split(/[\s,;]+/).filter(Boolean).map(u => {
+    if(/drive\.google\.com\/drive\/folders\//i.test(u)) return null;
+    const m = u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^\s]*&)?id=|thumbnail\?id=)([\w-]{10,})/i);
+    if(m) return {src: "https://drive.google.com/thumbnail?id=" + m[1] + "&sz=w1000", gid: m[1]};
+    return /^https:\/\//i.test(u) ? {src: u} : null;
+  }).filter(Boolean);
+}
+function applyServices(rows){
+  if(!rows.length) return false;
+  const h = rows[0].map(x => x.trim().toLowerCase()), ix = n => h.indexOf(n);
+  if(ix("title") < 0) return false;
+  const builtin = {};
+  site.services.forEach(s => builtin[s.title.trim().toLowerCase()] = s.pics);
+  const out = []; let seen = 0;
+  rows.slice(1).forEach(r => {
+    const get = n => { const k = ix(n); return k < 0 ? "" : (r[k] || "").trim(); };
+    const title = get("title"); if(!title) return;
+    seen++;
+    if(/^(no|n|false|hide|hidden|0)$/i.test(get("show"))) return;
+    let price = get("price");
+    price = !price ? "Ask for price" : (/^\d[\d,]*(\.\d+)?$/.test(price) ? "KES " + Number(price.replace(/,/g, "")).toLocaleString("en-US") : price);
+    let pics = parsePhotos(get("photo"));
+    if(!pics.length) pics = builtin[title.toLowerCase()] || [];
+    out.push({title, desc: get("description"), price, pics});
+  });
+  if(!seen) return false;
+  site.services = out; renderServices(); return true;
+}
+let kjClosed = {days: [], dates: []};
+function isClosed(v){
+  if(kjClosed.dates.indexOf(v) > -1) return true;
+  const d = new Date(v + "T00:00:00");
+  return !isNaN(d) && kjClosed.days.indexOf(d.getDay()) > -1;
+}
+function applySettings(rows){
+  if(!rows.length) return false;
+  const h = rows[0].map(x => x.trim().toLowerCase()), ks = h.indexOf("setting"), kv = h.indexOf("value");
+  if(ks < 0 || kv < 0) return false;
+  const S = {};
+  rows.slice(1).forEach(r => { const k = (r[ks] || "").trim().toLowerCase(); if(k) S[k] = (r[kv] || "").trim(); });
+  if(S.tagline){ site.tagline = S.tagline; $("tagline").textContent = S.tagline; }
+  if(S.hours){ site.hours = S.hours; $("hours").textContent = S.hours; }
+  let a = $("kjAnn");
+  if(S.announcement){
+    if(!a){
+      a = document.createElement("div"); a.id = "kjAnn"; a.setAttribute("role", "status");
+      a.style.cssText = "background:#F2B705;color:#14212B;text-align:center;padding:10px 16px;font-weight:700;font-size:.95rem";
+      document.body.insertBefore(a, document.body.firstChild);
+    }
+    a.textContent = S.announcement;
+  } else if(a) a.remove();
+  const DAYS = ["sun","mon","tue","wed","thu","fri","sat"];
+  kjClosed.days = (S.closed_days || "").toLowerCase().split(/[^a-z]+/).map(w => DAYS.indexOf(w.slice(0,3))).filter(i => i > -1);
+  kjClosed.dates = (S.closed_dates || "").match(/\d{4}-\d{2}-\d{2}/g) || [];
+  return true;
+}
+$("when").addEventListener("change", () => {
+  const v = $("when").value, note = $("whenNote");
+  if(v && isClosed(v)){ note.textContent = "Sorry, we are closed on that day. Please pick another date."; $("when").value = ""; refresh(); }
+  else note.textContent = "";
+});
+(async function(){
+  const u = site.sheet || {};
+  if(u.services){ try{ applyServices(await getCSV(u.services)); }catch(e){} }
+  if(u.settings){ try{ applySettings(await getCSV(u.settings)); }catch(e){} }
+})();
 </script>
 </body>
 </html>
